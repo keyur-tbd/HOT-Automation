@@ -75,6 +75,12 @@ class BlinkitHOTScheduler:
             'gdrive_folder_id': '1pZnVxyPRJWaoYldxvWyXLFxQHbdckZfP'
         }
         
+        # The "Hand on Trade GRN" Google Sheet was retired on 2026-12-17: Supabase
+        # hot_grn (supabase_sink.py) is the only destination now. Set this to True
+        # to feed the sheet again. excel_config must stay: supabase_sink.py reads
+        # excel_folder_id from it.
+        self.sheet_enabled = False
+        
         self.excel_config = {
             'excel_folder_id': '1KM0UGCN4_Z3XLD7nZTMpyM_bKVcsBCOZ',
             'spreadsheet_id': '10wyfALowemBcEFiZP9Tyy08npl_44FpHonO3rKARmRY',
@@ -883,6 +889,17 @@ class BlinkitHOTScheduler:
             subject = f"{self.email_config['subject_prefix']} - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
             
             # Build email body with proper formatting
+            sheet_lines = [
+                "DRIVE TO SHEET WORKFLOW:",
+                "-" * 20,
+                f"Number of files found (within {self.excel_config['days_back']} days): {summary_data['total_files_found']}",
+                f"Number of files skipped (already in sheet): {summary_data['files_skipped']}",
+                f"Number of files processed: {summary_data['files_processed']}",
+                f"Number of files failed to process: {summary_data['files_failed']}",
+                f"Number of duplicate rows removed: {summary_data['duplicates_removed']}",
+                f"Excel Workflow Status: {'SUCCESS' if summary_data['excel_success'] else 'FAILED'}",
+                "",
+            ] if self.sheet_enabled else []
             body_lines = [
                 "Blinkit HOT Automation Workflow Summary",
                 "=" * 40,
@@ -899,15 +916,7 @@ class BlinkitHOTScheduler:
                 f"Number of attachments failed to upload: {summary_data['attachments_failed']}",
                 f"Gmail Workflow Status: {'SUCCESS' if summary_data['gmail_success'] else 'FAILED'}",
                 "",
-                "DRIVE TO SHEET WORKFLOW:",
-                "-" * 20,
-                f"Number of files found (within {self.excel_config['days_back']} days): {summary_data['total_files_found']}",
-                f"Number of files skipped (already in sheet): {summary_data['files_skipped']}",
-                f"Number of files processed: {summary_data['files_processed']}",
-                f"Number of files failed to process: {summary_data['files_failed']}",
-                f"Number of duplicate rows removed: {summary_data['duplicates_removed']}",
-                f"Excel Workflow Status: {'SUCCESS' if summary_data['excel_success'] else 'FAILED'}",
-                "",
+                *sheet_lines,
                 "OVERALL STATUS:",
                 "-" * 15,
                 f"Overall Workflow Status: {'SUCCESS' if summary_data['overall_success'] else 'FAILED'}",
@@ -962,8 +971,12 @@ class BlinkitHOTScheduler:
         gmail_result = self.process_gmail_workflow()
         
         # Step 2: Run Excel workflow with source file tracking
-        self.log("--- Step 2: Drive to Sheet Workflow ---", "INFO")
-        excel_result = self.process_excel_workflow()
+        if self.sheet_enabled:
+            self.log("--- Step 2: Drive to Sheet Workflow ---", "INFO")
+            excel_result = self.process_excel_workflow()
+        else:
+            self.log("--- Step 2: Drive to Sheet skipped (Google Sheet retired) ---", "INFO")
+            excel_result = {'success': True}
         
         overall_end = datetime.now()
         duration = (overall_end - overall_start).total_seconds() / 60
@@ -989,8 +1002,9 @@ class BlinkitHOTScheduler:
         }
         
         # Step 4: Log summary to sheet
-        self.log("--- Step 3: Logging Summary to Google Sheet ---", "INFO")
-        self._log_summary_to_sheet(summary_data)
+        if self.sheet_enabled:
+            self.log("--- Step 3: Logging Summary to Google Sheet ---", "INFO")
+            self._log_summary_to_sheet(summary_data)
         
         # Step 5: Send summary email
         self.log("--- Step 4: Sending Summary Email ---", "INFO")

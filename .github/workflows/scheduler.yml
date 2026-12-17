@@ -53,7 +53,7 @@ jobs:
           python app.py
       
       # Write the same Drive files to Supabase. Separate entry point from
-      # the step above, which still writes to Google Sheets. --source is
+      # the step above, which only files mail in Drive (sheet retired). --source is
       # explicit because .env is gitignored and the sink would otherwise
       # default to instamart.
       - name: Drive -> Supabase
