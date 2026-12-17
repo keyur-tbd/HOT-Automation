@@ -666,6 +666,9 @@ class BlinkitHOTScheduler:
                     spreadsheet_id, sheet_name, string_columns, len(all_values)
                 )
                 
+                # The clear above empties rows but leaves them in the grid
+                self._trim_blank_rows(spreadsheet_id, sheet_name)
+                
                 self.log(f"Successfully removed {duplicates_removed} duplicate rows based on {po_number_column} AND {item_code_column}", "SUCCESS")
             else:
                 self.log("No duplicates found based on PO number AND Item Code combination", "INFO")
@@ -675,6 +678,43 @@ class BlinkitHOTScheduler:
         except Exception as e:
             self.log(f"Failed to remove duplicates by PO and Item: {str(e)}", "ERROR")
             return 0
+    
+    def _trim_blank_rows(self, spreadsheet_id: str, sheet_name: str, spare_rows: int = 1000):
+        """Delete the blank rows below the data, keeping spare_rows of them.
+        
+        Every run appends with INSERT_ROWS and the duplicate clean-up only clears
+        values, so the grid used to grow by thousands of blank rows a run until the
+        workbook hit Google's 20,000,000-cell limit and every append failed (Nov 2026).
+        """
+        try:
+            metadata = self.sheets_service.spreadsheets().get(
+                spreadsheetId=spreadsheet_id, fields='sheets.properties'
+            ).execute()
+            props = next((s['properties'] for s in metadata.get('sheets', [])
+                          if s['properties']['title'] == sheet_name), None)
+            if props is None:
+                self.log(f"Could not find sheet {sheet_name} to trim", "WARNING")
+                return
+            
+            # values().get stops at the last row holding a value in any column
+            filled = len(self.sheets_service.spreadsheets().values().get(
+                spreadsheetId=spreadsheet_id, range=sheet_name
+            ).execute().get('values', []))
+            total_rows = props['gridProperties']['rowCount']
+            keep = filled + spare_rows
+            if filled == 0 or total_rows <= keep:
+                return
+            
+            self.sheets_service.spreadsheets().batchUpdate(
+                spreadsheetId=spreadsheet_id,
+                body={'requests': [{'deleteDimension': {'range': {
+                    'sheetId': props['sheetId'], 'dimension': 'ROWS',
+                    'startIndex': keep, 'endIndex': total_rows
+                }}}]}
+            ).execute()
+            self.log(f"Deleted {total_rows - keep} blank rows below the data", "INFO")
+        except Exception as e:
+            self.log(f"Failed to trim blank rows: {str(e)}", "WARNING")
     
     def _format_columns_as_text_entire_sheet(self, spreadsheet_id: str, sheet_name: str, string_columns: set, num_rows: int):
         """Add apostrophe prefix or format as text to ONLY item_code and po_number columns for the entire sheet's data rows"""
